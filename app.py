@@ -144,6 +144,33 @@ def _apply_theme(dark_mode: bool) -> Dict[str, str]:
             font-size: 0.85rem;
             margin-right: 8px;
         }}
+        div[data-testid="stHorizontalBlock"] div.stButton > button {{
+            background: {palette['card']};
+            color: {palette['text']};
+            border: 1px solid {palette['border']};
+            border-radius: 12px;
+            padding: 16px 18px;
+            text-align: left;
+            width: 100%;
+            min-height: 96px;
+            white-space: pre-line;
+            line-height: 1.35;
+            font-weight: 700;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+            transition: border-color 0.2s ease, transform 0.15s ease;
+        }}
+        div[data-testid="stHorizontalBlock"] div.stButton > button:hover {{
+            border-color: {palette['accent']};
+            transform: translateY(-2px);
+        }}
+        .drilldown-box {{
+            background: {palette['card']};
+            border: 1px solid {palette['accent']};
+            border-radius: 12px;
+            padding: 16px 20px;
+            margin-top: 10px;
+            margin-bottom: 16px;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -260,6 +287,8 @@ def _build_attack_graph(alerts: List[Dict[str, Any]], palette: Dict[str, str]) -
 def main() -> None:
     if "sigma_rules" not in st.session_state:
         st.session_state["sigma_rules"] = [dict(r) for r in DEFAULT_SIGMA_RULES]
+    if "selected_kpi" not in st.session_state:
+        st.session_state["selected_kpi"] = None
 
     with st.sidebar:
         st.title("🛡️ LogGuard SOC")
@@ -373,22 +402,95 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    # KPI Row
+    # Interactive Clickable KPI Row
     col1, col2, col3, col4, col5 = st.columns(5)
     kpis = [
-        (col1, "Events Analyzed", f"{report['total_entries']:,}"),
-        (col2, "Unique IPs", f"{report['unique_ips']:,}"),
-        (col3, "Failed Logins", f"{report['failed_login_attempts']:,}"),
-        (col4, "Active Alerts", f"{len(alerts):,}"),
-        (col5, "Escalation Prob.", f"{prediction.get('max_escalation_probability', 0)}%"),
+        (col1, "events", "EVENTS ANALYZED", f"{report['total_entries']:,}"),
+        (col2, "ips", "UNIQUE IPS", f"{report['unique_ips']:,}"),
+        (col3, "failed", "FAILED LOGINS", f"{report['failed_login_attempts']:,}"),
+        (col4, "alerts", "ACTIVE ALERTS", f"{len(alerts):,}"),
+        (col5, "escalation", "ESCALATION PROB.", f"{prediction.get('max_escalation_probability', 0)}%"),
     ]
-    for col, label, value in kpis:
+    for col, key_id, label, value in kpis:
         with col:
-            st.markdown(
-                f"<div class='kpi-card'><div class='kpi-label'>{label}</div>"
-                f"<div class='kpi-value'>{value}</div></div>",
-                unsafe_allow_html=True,
-            )
+            if st.button(f"{label}\n{value}", key=f"kpi_btn_{key_id}", use_container_width=True):
+                if st.session_state["selected_kpi"] == key_id:
+                    st.session_state["selected_kpi"] = None
+                else:
+                    st.session_state["selected_kpi"] = key_id
+
+    selected_kpi = st.session_state.get("selected_kpi")
+    if selected_kpi:
+        d_head, d_close = st.columns([6, 1])
+        with d_close:
+            if st.button("✖ Close", key="close_kpi_drilldown", use_container_width=True):
+                st.session_state["selected_kpi"] = None
+                st.rerun()
+
+        if selected_kpi == "events":
+            with d_head:
+                st.subheader(f"📋 Events Analyzed ({len(all_records)} records)")
+            if all_records:
+                ev_rows = [
+                    {
+                        "log_type": r.get("log_type", ""),
+                        "timestamp": str(r.get("timestamp", "")),
+                        "ip": r.get("ip", ""),
+                        "details": r.get("raw", ""),
+                    }
+                    for r in all_records
+                ]
+                st.dataframe(pd.DataFrame(ev_rows), use_container_width=True, hide_index=True)
+            else:
+                st.info("No parsed event records available.")
+
+        elif selected_kpi == "ips":
+            with d_head:
+                st.subheader(f"🌐 Unique IPs & Risk Breakdown ({len(ip_risks)} IPs)")
+            if ip_risks:
+                st.dataframe(pd.DataFrame(ip_risks), use_container_width=True, hide_index=True)
+            else:
+                st.info("No unique IP records available.")
+
+        elif selected_kpi == "failed":
+            failed_rows = [
+                {
+                    "timestamp": str(r.get("timestamp", "")),
+                    "ip": r.get("ip", ""),
+                    "username": r.get("username", ""),
+                    "port": r.get("port", ""),
+                    "event": r.get("event", ""),
+                }
+                for r in result.get("auth_records", [])
+                if r.get("event") in ("Failed password", "Invalid user")
+            ]
+            with d_head:
+                st.subheader(f"🔐 Failed Login Attempts ({len(failed_rows)} events)")
+            if failed_rows:
+                st.dataframe(pd.DataFrame(failed_rows), use_container_width=True, hide_index=True)
+            else:
+                st.success("0 failed SSH login attempts recorded in this dataset.")
+
+        elif selected_kpi == "alerts":
+            with d_head:
+                st.subheader(f"🚨 Active Security Alerts ({len(alerts)} alerts)")
+            if alerts:
+                cols = [c for c in ["mitre_id", "mitre_tactic", "ip", "detection", "severity", "reason", "timestamp"] if c in alerts[0]]
+                st.dataframe(pd.DataFrame(alerts)[cols], use_container_width=True, hide_index=True)
+            else:
+                st.success("No active security alerts.")
+
+        elif selected_kpi == "escalation":
+            ip_preds = prediction.get("ip_predictions", [])
+            with d_head:
+                st.subheader(
+                    f"📈 Escalation Forecast — Max Probability: {prediction.get('max_escalation_probability', 0)}%"
+                )
+            st.caption(prediction.get("overall_forecast", ""))
+            if ip_preds:
+                st.dataframe(pd.DataFrame(ip_preds), use_container_width=True, hide_index=True)
+            else:
+                st.success("No escalation risk predicted.")
 
     st.write("")
     tab_overview, tab_forensics, tab_sigma, tab_live, tab_ml_intel, tab_history_alerts = st.tabs(
