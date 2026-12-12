@@ -1,5 +1,5 @@
-"""LogGuard v3.0: Professional SOC / SIEM Dashboard with Live Surroundings Telemetry,
-Predictive Threat Outcomes, MITRE ATT&CK Mapping, and Dark/Light Mode.
+"""LogGuard v4.0: Next-Gen SOC / SIEM & SOAR Platform with Live Surroundings Telemetry,
+Interactive Attack Graph, Incident Forensics, Sigma-Style Rules, and Dark/Light Mode.
 """
 
 from __future__ import annotations
@@ -13,15 +13,23 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analyzer.alerts_notifier import send_email_alert
-from analyzer.history import get_alert_history, get_analysis_history
+from analyzer.custom_rules import DEFAULT_SIGMA_RULES, evaluate_custom_rules
+from analyzer.history import (
+    get_alert_history,
+    get_analysis_history,
+    get_ip_policies,
+    save_analysis_history,
+    set_ip_policy,
+)
 from analyzer.live_collector import collect_live_network_telemetry
 from analyzer.pdf_report import generate_pdf_bytes
 from analyzer.risk_score import format_txt_report
+from analyzer.soar_playbook import build_soar_playbook_scripts, generate_mitigation_commands
 from analyzer.threat_intel import enrich_suspicious_ips
 from main import run_analysis_from_contents
 
 st.set_page_config(
-    page_title="LogGuard SOC | Threat Detection & Prediction",
+    page_title="LogGuard SOC v4.0 | SIEM & SOAR",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -126,6 +134,16 @@ def _apply_theme(dark_mode: bool) -> Dict[str, str]:
             font-weight: 700;
             font-size: 0.85rem;
         }}
+        .grade-pill {{
+            background-color: rgba(0, 212, 255, 0.14);
+            color: {palette['accent']};
+            border: 1px solid {palette['accent']};
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-weight: 800;
+            font-size: 0.85rem;
+            margin-right: 8px;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -157,7 +175,92 @@ def _build_timeline_df(
     return df.groupby(["minute", "log_type"]).size().reset_index(name="events")
 
 
+def _build_attack_graph(alerts: List[Dict[str, Any]], palette: Dict[str, str]) -> go.Figure:
+    """Build an interactive Plotly Attack Path Topology (Source IP -> MITRE Technique -> Target)."""
+    fig = go.Figure()
+    if not alerts:
+        return fig
+
+    ips = sorted({a.get("ip", "") for a in alerts})
+    techs = sorted({f"{a.get('mitre_id', 'T1595')} {a.get('detection', '')}" for a in alerts})
+    target = "Protected Infrastructure"
+
+    pos: Dict[str, tuple[float, float]] = {}
+    for i, ip in enumerate(ips):
+        pos[ip] = (0.0, float(len(ips) - 1 - i) if len(ips) > 1 else 0.5)
+    for i, tech in enumerate(techs):
+        pos[tech] = (1.0, float(len(techs) - 1 - i) if len(techs) > 1 else 0.5)
+    pos[target] = (2.0, max(len(ips), len(techs), 2) / 2.0 - 0.5)
+
+    edge_x: List[float | None] = []
+    edge_y: List[float | None] = []
+    for a in alerts:
+        ip = a.get("ip", "")
+        tech = f"{a.get('mitre_id', 'T1595')} {a.get('detection', '')}"
+        if ip in pos and tech in pos:
+            edge_x.extend([pos[ip][0], pos[tech][0], None])
+            edge_y.extend([pos[ip][1], pos[tech][1], None])
+            edge_x.extend([pos[tech][0], pos[target][0], None])
+            edge_y.extend([pos[tech][1], pos[target][1], None])
+
+    fig.add_trace(
+        go.Scatter(
+            x=edge_x,
+            y=edge_y,
+            mode="lines",
+            line=dict(width=1.8, color="rgba(148, 163, 184, 0.55)"),
+            hoverinfo="none",
+        )
+    )
+
+    node_x, node_y, node_text, node_colors, node_sizes = [], [], [], [], []
+    for ip in ips:
+        node_x.append(pos[ip][0])
+        node_y.append(pos[ip][1])
+        node_text.append(f"Attacker/Source: {ip}")
+        node_colors.append("#EF4444")
+        node_sizes.append(20)
+    for tech in techs:
+        node_x.append(pos[tech][0])
+        node_y.append(pos[tech][1])
+        node_text.append(f"MITRE Vector: {tech}")
+        node_colors.append("#F59E0B")
+        node_sizes.append(22)
+    node_x.append(pos[target][0])
+    node_y.append(pos[target][1])
+    node_text.append(target)
+    node_colors.append(palette["accent"])
+    node_sizes.append(28)
+
+    fig.add_trace(
+        go.Scatter(
+            x=node_x,
+            y=node_y,
+            mode="markers+text",
+            text=[t.split(": ")[-1] for t in node_text],
+            textposition="top center",
+            hovertext=node_text,
+            hoverinfo="text",
+            marker=dict(size=node_sizes, color=node_colors, line=dict(width=2, color="#FFFFFF")),
+        )
+    )
+    fig.update_layout(
+        template=palette["plotly_template"],
+        paper_bgcolor=palette["chart_bg"],
+        plot_bgcolor=palette["chart_bg"],
+        showlegend=False,
+        height=320,
+        margin=dict(t=20, b=20, l=20, r=20),
+        xaxis=dict(showgrid=False, zeroline=False, showticklabels=False, range=[-0.3, 2.3]),
+        yaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
+    )
+    return fig
+
+
 def main() -> None:
+    if "sigma_rules" not in st.session_state:
+        st.session_state["sigma_rules"] = [dict(r) for r in DEFAULT_SIGMA_RULES]
+
     with st.sidebar:
         st.title("🛡️ LogGuard SOC")
         dark_mode = st.toggle("🌙 Dark SOC Mode", value=True)
@@ -192,7 +295,6 @@ def main() -> None:
             auth_text = _load_sample_file(os.path.join("data", "auth.log"))
             access_text = _load_sample_file(os.path.join("data", "access.log"))
             firewall_text = _load_sample_file(os.path.join("data", "firewall.log"))
-            # Also capture a lightweight live snapshot for the Surroundings tab
             live_telemetry = collect_live_network_telemetry(max_connections=100)
         else:
             auth_file = st.file_uploader("Upload SSH `auth.log`", type=["log", "txt"])
@@ -238,12 +340,14 @@ def main() -> None:
     )
 
     report = result["report_data"]
+    all_records = result.get("auth_records", []) + result.get("access_records", []) + result.get("firewall_records", [])
     alerts = report.get("alerts", [])
     ip_risks = report.get("ip_risks", [])
     ml_anomalies = report.get("ml_anomalies", [])
     prediction = report.get("threat_prediction", {})
-    high_risk_alerts = sum(1 for a in alerts if a.get("severity") == "HIGH")
+    posture = report.get("security_posture", {"posture_grade": "A", "posture_score": 100})
     overall = report["overall_risk"]
+    db_path = os.path.join("reports", "history.db")
 
     # Hero Command Header
     st.markdown(
@@ -259,6 +363,7 @@ def main() -> None:
                     </p>
                 </div>
                 <div>
+                    <span class="grade-pill">POSTURE: {posture['posture_grade']} ({posture['posture_score']}/100)</span>
                     <span class="risk-badge-{overall}">OVERALL RISK: {overall}</span>
                 </div>
             </div>
@@ -285,12 +390,14 @@ def main() -> None:
             )
 
     st.write("")
-    tab_overview, tab_live, tab_ml_intel, tab_history_alerts = st.tabs(
+    tab_overview, tab_forensics, tab_sigma, tab_live, tab_ml_intel, tab_history_alerts = st.tabs(
         [
-            "🎯 Threat Overview & Predictions",
-            "📡 Live Surroundings Telemetry",
-            "🤖 ML Anomalies & Threat Intel",
-            "🗄️ History & Email Alerts",
+            "🎯 Threat Overview",
+            "🔍 Incident Investigation & SOAR",
+            "📜 Sigma Custom Rules",
+            "📡 Live Surroundings",
+            "🤖 ML & Threat Intel",
+            "🗄️ History & Email",
         ]
     )
 
@@ -378,6 +485,10 @@ def main() -> None:
                 else:
                     st.success("No suspicious IPs detected above threshold.")
 
+        if alerts:
+            st.subheader("Interactive Attack Path Topology (Source IP → MITRE Vector → Target)")
+            st.plotly_chart(_build_attack_graph(alerts, palette), use_container_width=True)
+
         timeline_df = _build_timeline_df(
             result.get("auth_records", []),
             result.get("access_records", []),
@@ -401,13 +512,6 @@ def main() -> None:
             )
             st.plotly_chart(fig_time, use_container_width=True)
 
-        st.subheader("Predictive Threat Outcomes & Recommended Mitigations")
-        ip_preds = prediction.get("ip_predictions", [])
-        if ip_preds:
-            st.dataframe(pd.DataFrame(ip_preds), use_container_width=True, hide_index=True)
-        else:
-            st.success("No threat escalation predicted.")
-
         st.subheader("MITRE ATT&CK Enriched Security Alerts")
         if alerts:
             cols = [c for c in ["mitre_id", "mitre_tactic", "ip", "detection", "severity", "reason", "timestamp"] if c in alerts[0]]
@@ -427,6 +531,112 @@ def main() -> None:
             st.download_button("📊 Download CSV", data=csv_report, file_name="security_report.csv", mime="text/csv", use_container_width=True)
         with dl_col3:
             st.download_button("📕 Download PDF", data=pdf_bytes, file_name="security_report.pdf", mime="application/pdf", use_container_width=True)
+
+    with tab_forensics:
+        st.subheader("Incident Investigation & SOAR Response")
+        ip_preds = prediction.get("ip_predictions", [])
+        if ip_preds:
+            st.write("**Predictive Threat Outcomes**")
+            st.dataframe(pd.DataFrame(ip_preds), use_container_width=True, hide_index=True)
+
+        available_ips = [r["ip"] for r in ip_risks] if ip_risks else []
+        if available_ips:
+            selected_ip = st.selectbox("Select IP for Forensic Deep-Dive & SOAR Action", available_ips)
+            pol_c1, pol_c2 = st.columns(2)
+            with pol_c1:
+                if st.button(f"🚫 Quarantine / Block {selected_ip}", use_container_width=True):
+                    set_ip_policy(selected_ip, "BLOCKED", "Blocked via LogGuard SOAR", db_path=db_path)
+                    st.warning(f"`{selected_ip}` marked as BLOCKED in policy database.")
+            with pol_c2:
+                if st.button(f"✅ Whitelist {selected_ip}", use_container_width=True):
+                    set_ip_policy(selected_ip, "WHITELISTED", "Whitelisted via LogGuard SOAR", db_path=db_path)
+                    st.success(f"`{selected_ip}` marked as WHITELISTED in policy database.")
+
+            cmds = generate_mitigation_commands(selected_ip)
+            with st.expander(f"Ready-to-Execute Firewall Commands for {selected_ip}", expanded=True):
+                st.code(
+                    f"# Linux (UFW)\n{cmds['linux_ufw']}\n\n"
+                    f"# Windows PowerShell (Admin)\n{cmds['windows_powershell']}\n\n"
+                    f"# Nginx WAF\n{cmds['nginx_waf']}",
+                    language="bash",
+                )
+
+            ip_raw_logs = [
+                {
+                    "log_type": r.get("log_type", ""),
+                    "timestamp": str(r.get("timestamp", "")),
+                    "raw": r.get("raw", ""),
+                }
+                for r in all_records
+                if r.get("ip") == selected_ip
+            ]
+            st.write(f"**Forensic Raw Log Trail for `{selected_ip}` ({len(ip_raw_logs)} events)**")
+            if ip_raw_logs:
+                st.dataframe(pd.DataFrame(ip_raw_logs), use_container_width=True, hide_index=True)
+
+        playbooks = build_soar_playbook_scripts(ip_preds)
+        st.subheader("Download SOAR Automated Remediation Playbooks")
+        pb_c1, pb_c2 = st.columns(2)
+        with pb_c1:
+            st.download_button(
+                "🐧 Download Linux UFW Playbook (.sh)",
+                data=playbooks["bash_script"],
+                file_name="mitigation_playbook.sh",
+                mime="text/x-shellscript",
+                use_container_width=True,
+            )
+        with pb_c2:
+            st.download_button(
+                "🪟 Download Windows Firewall Playbook (.ps1)",
+                data=playbooks["powershell_script"],
+                file_name="mitigation_playbook.ps1",
+                mime="text/plain",
+                use_container_width=True,
+            )
+
+        policies = get_ip_policies(db_path=db_path)
+        if policies:
+            st.subheader("Active IP Quarantine / Whitelist Policy")
+            st.dataframe(pd.DataFrame(policies), use_container_width=True, hide_index=True)
+
+    with tab_sigma:
+        st.subheader("Sigma-Style Custom Detection Rules")
+        with st.form("add_sigma_rule"):
+            sc1, sc2, sc3 = st.columns(3)
+            with sc1:
+                rule_title = st.text_input("Rule Title", placeholder="e.g. Admin Panel Brute Probe")
+                rule_log_type = st.selectbox("Target Log Type", ["any", "auth", "access", "firewall"])
+            with sc2:
+                rule_field = st.text_input("Field to Match", value="raw")
+                rule_pattern = st.text_input("Regex Pattern", placeholder="e.g. /wp-admin|phpmyadmin")
+            with sc3:
+                rule_severity = st.selectbox("Severity", ["HIGH", "MEDIUM", "LOW"])
+                rule_mitre = st.text_input("MITRE ID", value="T1190")
+            if st.form_submit_button("➕ Add Custom Rule"):
+                if rule_title and rule_pattern:
+                    st.session_state["sigma_rules"].append(
+                        {
+                            "id": f"CUSTOM-{len(st.session_state['sigma_rules']) + 1:03d}",
+                            "title": rule_title,
+                            "log_type": rule_log_type,
+                            "field": rule_field,
+                            "pattern": rule_pattern,
+                            "severity": rule_severity,
+                            "mitre_id": rule_mitre,
+                            "enabled": True,
+                        }
+                    )
+                    st.success(f"Added rule `{rule_title}`")
+
+        st.write("**Active Rules**")
+        st.dataframe(pd.DataFrame(st.session_state["sigma_rules"]), use_container_width=True, hide_index=True)
+
+        sigma_matches = evaluate_custom_rules(all_records, st.session_state["sigma_rules"])
+        st.write(f"**Rule Matches ({len(sigma_matches)})**")
+        if sigma_matches:
+            st.dataframe(pd.DataFrame(sigma_matches), use_container_width=True, hide_index=True)
+        else:
+            st.info("No custom Sigma rule matches in current logs.")
 
     with tab_live:
         st.subheader("Live Host & Network Surroundings Telemetry")
@@ -460,7 +670,6 @@ def main() -> None:
 
     with tab_history_alerts:
         st.subheader("Historical Analysis Runs (SQLite)")
-        db_path = os.path.join("reports", "history.db")
         history_rows = get_analysis_history(db_path)
         if history_rows:
             hist_df = pd.DataFrame(history_rows)
@@ -519,7 +728,7 @@ def main() -> None:
     st.divider()
     st.caption(
         "Disclaimer: LogGuard is designed strictly for educational and authorized cybersecurity monitoring. "
-        "Detections and predictions indicate suspicious patterns and do not prove that an attack succeeded."
+        "Detections, predictions, and SOAR playbooks indicate suspicious patterns and require authorized review."
     )
 
 

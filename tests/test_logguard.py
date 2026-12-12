@@ -4,14 +4,22 @@ from __future__ import annotations
 
 from analyzer.alerts_notifier import send_email_alert
 from analyzer.brute_force import detect_brute_force
-from analyzer.history import get_alert_history, get_analysis_history, save_analysis_history
+from analyzer.custom_rules import evaluate_custom_rules
+from analyzer.history import (
+    get_alert_history,
+    get_analysis_history,
+    get_ip_policies,
+    save_analysis_history,
+    set_ip_policy,
+)
 from analyzer.live_collector import collect_live_network_telemetry
 from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content
 from analyzer.pdf_report import generate_pdf_bytes
 from analyzer.port_scan import detect_port_scans
-from analyzer.predictor import enrich_alerts_with_mitre, predict_threat_outcomes
+from analyzer.predictor import compute_security_posture, enrich_alerts_with_mitre, predict_threat_outcomes
 from analyzer.risk_score import calculate_risk_scores
+from analyzer.soar_playbook import build_soar_playbook_scripts, generate_mitigation_commands
 from analyzer.threat_intel import check_ip_reputation, classify_ip_scope
 from analyzer.web_detection import detect_web_attacks
 from main import run_analysis_from_contents
@@ -245,3 +253,40 @@ def test_mitre_enrichment_and_threat_prediction():
     pred = predict_threat_outcomes(report_data)
     assert pred["max_escalation_probability"] >= 75
     assert pred["ip_predictions"][0]["attack_stage"] == "Multi-Vector Escalation"
+
+
+def test_soar_playbooks_and_ip_policy(tmp_path):
+    cmds = generate_mitigation_commands("192.168.1.30")
+    assert "ufw" in cmds["linux_ufw"]
+    assert "New-NetFirewallRule" in cmds["windows_powershell"]
+
+    scripts = build_soar_playbook_scripts(
+        [{"ip": "192.168.1.30", "escalation_probability": 85}],
+        min_probability=45,
+    )
+    assert "192.168.1.30" in scripts["bash_script"]
+    assert "192.168.1.30" in scripts["powershell_script"]
+
+    db_file = str(tmp_path / "policy.db")
+    set_ip_policy("192.168.1.30", "BLOCKED", "Brute force", db_path=db_file)
+    policies = get_ip_policies(db_path=db_file)
+    assert len(policies) == 1
+    assert policies[0]["status"] == "BLOCKED"
+
+
+def test_sigma_custom_rules_and_security_posture():
+    records = [
+        {"log_type": "auth", "ip": "192.168.1.10", "username": "root", "timestamp": "2026-12-12 10:00:00"}
+    ]
+    matches = evaluate_custom_rules(records)
+    assert len(matches) == 1
+    assert matches[0]["rule_id"] == "LG-001"
+
+    posture = compute_security_posture(
+        {
+            "alerts": [{"severity": "HIGH"}, {"severity": "MEDIUM"}],
+            "ml_anomalies": [{"ip": "192.168.1.10"}],
+        }
+    )
+    assert 0 <= posture["posture_score"] <= 100
+    assert posture["posture_grade"] in {"A+", "A", "B", "C", "D", "F"}

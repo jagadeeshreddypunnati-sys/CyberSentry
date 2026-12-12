@@ -51,11 +51,14 @@ Servers generate thousands of log lines every day across authentication services
 | `analyzer/alerts_notifier.py` | SMTP email alerts with dry-run preview (`v2.0`) |
 | `analyzer/history.py` | SQLite storage for historical runs & alerts (`v2.0`) |
 | `analyzer/live_collector.py` | Real-time host & network surroundings telemetry via `psutil` (`v3.0`) |
-| `analyzer/predictor.py` | Predictive threat outcome engine & MITRE ATT&CK mapping (`v3.0`) |
+| `analyzer/predictor.py` | Predictive threat outcome engine, Security Posture Grade & MITRE ATT&CK (`v3.0`/`v4.0`) |
+| `analyzer/soar_playbook.py` | Automated SOAR Linux/Windows firewall remediation playbooks (`v4.0`) |
+| `analyzer/custom_rules.py` | Sigma-inspired custom regex detection rule engine (`v4.0`) |
 
 ## Industry References & Inspiration
 - **Fail2Ban / CrowdSec** — Sliding-window retry thresholds (`maxretry` / `findtime`) and actionable firewall mitigation commands.
-- **Wazuh / Elastic SIEM** — Multi-source log normalization, MITRE ATT&CK technique tagging (`T1110`, `T1190`, `T1046`), and SOC dashboard layout.
+- **Wazuh / Elastic SIEM / Splunk SOAR** — Multi-source log normalization, MITRE ATT&CK technique tagging (`T1110`, `T1190`, `T1046`), interactive attack topology, and automated SOAR response playbooks.
+- **Sigma** — Portable, rule-driven detection signatures (`LG-001`, `LG-002`, `LG-003` + custom UI rules).
 
 ## Installation Instructions
 ```bash
