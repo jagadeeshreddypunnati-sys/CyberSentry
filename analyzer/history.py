@@ -38,6 +38,16 @@ def init_db(db_path: str = "reports/history.db") -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ip_policy (
+                ip TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                note TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
 
 
@@ -105,4 +115,41 @@ def get_alert_history(db_path: str = "reports/history.db", limit: int = 50) -> L
             "SELECT * FROM alert_history ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def set_ip_policy(
+    ip: str,
+    status: str,
+    note: str = "",
+    db_path: str = "reports/history.db",
+) -> None:
+    """Block or Whitelist an IP in SQLite ip_policy."""
+    from datetime import datetime
+
+    init_db(db_path)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO ip_policy (ip, status, note, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(ip) DO UPDATE SET
+                status = excluded.status,
+                note = excluded.note,
+                updated_at = excluded.updated_at
+            """,
+            (ip, status.upper(), note, now),
+        )
+        conn.commit()
+
+
+def get_ip_policies(db_path: str = "reports/history.db") -> List[Dict[str, Any]]:
+    """Return all IP policy entries (BLOCKED / WHITELISTED)."""
+    if not os.path.exists(db_path):
+        return []
+    init_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM ip_policy ORDER BY updated_at DESC").fetchall()
     return [dict(row) for row in rows]

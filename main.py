@@ -7,12 +7,13 @@ import os
 from typing import Any, Dict, List, Optional
 
 from analyzer.brute_force import detect_brute_force
+from analyzer.custom_rules import evaluate_custom_rules
 from analyzer.history import save_analysis_history
 from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content, validate_log_file
 from analyzer.pdf_report import save_pdf_report
 from analyzer.port_scan import detect_port_scans
-from analyzer.predictor import enrich_alerts_with_mitre, predict_threat_outcomes
+from analyzer.predictor import compute_security_posture, enrich_alerts_with_mitre, predict_threat_outcomes
 from analyzer.risk_score import (
     calculate_risk_scores,
     format_txt_report,
@@ -96,6 +97,10 @@ def run_analysis_from_contents(
     report_data["suspicious_ips"] = suspicious_ips
     report_data["ml_anomalies"] = detect_ml_anomalies(risk_result.get("ip_risks", []))
     report_data["threat_prediction"] = predict_threat_outcomes(report_data)
+    report_data["security_posture"] = compute_security_posture(report_data)
+    report_data["custom_rule_matches"] = evaluate_custom_rules(
+        auth_records + access_records + firewall_records
+    )
     report_data["parsed_counts"] = {
         "auth": auth_parsed["parsed_count"],
         "access": access_parsed["parsed_count"],

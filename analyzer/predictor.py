@@ -125,3 +125,30 @@ def predict_threat_outcomes(
         "overall_forecast": overall_forecast,
         "ip_predictions": ip_predictions,
     }
+
+
+def compute_security_posture(report_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Calculate an overall 0-100 Security Posture Score and Letter Grade (A+ to F)."""
+    alerts = report_data.get("alerts", [])
+    high_count = sum(1 for a in alerts if a.get("severity") == "HIGH")
+    med_count = sum(1 for a in alerts if a.get("severity") == "MEDIUM")
+    low_count = sum(1 for a in alerts if a.get("severity") == "LOW")
+    ml_count = len(report_data.get("ml_anomalies", []))
+
+    penalty = high_count * 18 + med_count * 8 + low_count * 3 + ml_count * 5
+    score = max(5, min(100, 100 - penalty))
+
+    if score >= 95:
+        grade = "A+"
+    elif score >= 85:
+        grade = "A"
+    elif score >= 75:
+        grade = "B"
+    elif score >= 60:
+        grade = "C"
+    elif score >= 40:
+        grade = "D"
+    else:
+        grade = "F"
+
+    return {"posture_score": score, "posture_grade": grade}
