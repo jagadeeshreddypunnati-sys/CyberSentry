@@ -38,14 +38,18 @@ Servers generate thousands of log lines every day across authentication services
 | File | Responsibility |
 | :--- | :--- |
 | `main.py` | CLI runner and unified analysis pipeline |
-| `app.py` | Streamlit + Plotly interactive dashboard |
+| `app.py` | Streamlit + Plotly interactive dashboard (v2.0) |
 | `analyzer/parser.py` | Log file validation, reading, and regex parsing |
 | `analyzer/brute_force.py` | Brute-force SSH login detection |
 | `analyzer/suspicious_ip.py` | Cross-log suspicious IP identification |
 | `analyzer/web_detection.py` | Web attack pattern detection |
 | `analyzer/port_scan.py` | Firewall port-scan detection |
 | `analyzer/risk_score.py` | Risk scoring and TXT/CSV report generation |
-| `analyzer/history.py` | Optional SQLite analysis history storage |
+| `analyzer/pdf_report.py` | Formatted PDF security report export (`v2.0`) |
+| `analyzer/ml_anomaly.py` | Isolation Forest ML behavioral anomaly detection (`v2.0`) |
+| `analyzer/threat_intel.py` | IP scope classification & optional AbuseIPDB lookup (`v2.0`) |
+| `analyzer/alerts_notifier.py` | SMTP email alerts with dry-run preview (`v2.0`) |
+| `analyzer/history.py` | SQLite storage for historical runs & alerts (`v2.0`) |
 
 ## Installation Instructions
 ```bash

@@ -8,7 +8,9 @@ from typing import Any, Dict, List, Optional
 
 from analyzer.brute_force import detect_brute_force
 from analyzer.history import save_analysis_history
+from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content, validate_log_file
+from analyzer.pdf_report import save_pdf_report
 from analyzer.port_scan import detect_port_scans
 from analyzer.risk_score import (
     calculate_risk_scores,
@@ -88,6 +90,7 @@ def run_analysis_from_contents(
         malformed_count=malformed_count,
     )
     report_data["suspicious_ips"] = suspicious_ips
+    report_data["ml_anomalies"] = detect_ml_anomalies(risk_result.get("ip_risks", []))
     report_data["parsed_counts"] = {
         "auth": auth_parsed["parsed_count"],
         "access": access_parsed["parsed_count"],
@@ -97,6 +100,7 @@ def run_analysis_from_contents(
     report_paths: Dict[str, str] = {}
     if save_to_disk:
         report_paths = save_reports(report_data, output_dir=output_dir)
+        report_paths["pdf_path"] = save_pdf_report(report_data, output_dir=output_dir)
         if record_history:
             save_analysis_history(report_data, db_path=os.path.join(output_dir, "history.db"))
 

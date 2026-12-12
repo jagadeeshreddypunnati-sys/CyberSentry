@@ -1,11 +1,16 @@
-"""Unit and integration tests for LogGuard (Section 9 testing plan)."""
+"""Unit and integration tests for LogGuard v1.0 & v2.0."""
 
 from __future__ import annotations
 
+from analyzer.alerts_notifier import send_email_alert
 from analyzer.brute_force import detect_brute_force
+from analyzer.history import get_alert_history, get_analysis_history, save_analysis_history
+from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content
+from analyzer.pdf_report import generate_pdf_bytes
 from analyzer.port_scan import detect_port_scans
 from analyzer.risk_score import calculate_risk_scores
+from analyzer.threat_intel import check_ip_reputation, classify_ip_scope
 from analyzer.web_detection import detect_web_attacks
 from main import run_analysis_from_contents
 
@@ -115,3 +120,79 @@ def test_end_to_end_pipeline_and_reports(tmp_path):
     assert res["report_data"]["overall_risk"] == "HIGH"
     assert (tmp_path / "reports" / "security_report.txt").exists()
     assert (tmp_path / "reports" / "security_report.csv").exists()
+    assert (tmp_path / "reports" / "security_report.pdf").exists()
+
+
+def test_pdf_bytes_valid():
+    sample_report = {
+        "generated_at": "2026-12-12 12:00:00",
+        "overall_risk": "HIGH",
+        "total_entries": 10,
+        "unique_ips": 2,
+        "malformed_count": 0,
+        "failed_login_attempts": 8,
+        "brute_force_events": 1,
+        "suspicious_web_requests": 0,
+        "port_scan_events": 0,
+        "alerts": [
+            {"severity": "HIGH", "ip": "192.168.1.30", "detection": "Brute Force", "reason": "8 failed logins"}
+        ],
+        "ip_risks": [
+            {"ip": "192.168.1.30", "risk_level": "HIGH", "risk_score": 40, "factors": "Brute-force"}
+        ],
+    }
+    pdf_bytes = generate_pdf_bytes(sample_report)
+    assert pdf_bytes.startswith(b"%PDF-")
+
+
+def test_ml_anomaly_detection_flags_outlier():
+    ip_risks = [
+        {"ip": "192.168.1.1", "failed_attempts": 0, "suspicious_requests": 0, "unique_ports": 1},
+        {"ip": "192.168.1.2", "failed_attempts": 1, "suspicious_requests": 0, "unique_ports": 1},
+        {"ip": "192.168.1.3", "failed_attempts": 0, "suspicious_requests": 0, "unique_ports": 2},
+        {"ip": "192.168.1.4", "failed_attempts": 1, "suspicious_requests": 0, "unique_ports": 1},
+        {"ip": "192.168.1.99", "failed_attempts": 45, "suspicious_requests": 20, "unique_ports": 50},
+    ]
+    anomalies = detect_ml_anomalies(ip_risks)
+    flagged = {a["ip"] for a in anomalies}
+    assert "192.168.1.99" in flagged
+
+
+def test_threat_intel_ip_classification():
+    assert classify_ip_scope("192.168.1.10") == "Private / Internal"
+    assert classify_ip_scope("127.0.0.1") == "Loopback"
+    assert classify_ip_scope("203.0.113.45") == "Documentation / Test-Net"
+    assert classify_ip_scope("8.8.8.8") == "Public"
+    rep = check_ip_reputation("192.168.1.10")
+    assert rep["scope"] == "Private / Internal"
+
+
+def test_email_alert_dry_run_and_sqlite_history(tmp_path):
+    report_data = {
+        "generated_at": "2026-12-12 12:00:00",
+        "total_entries": 50,
+        "unique_ips": 5,
+        "failed_login_attempts": 15,
+        "brute_force_events": 1,
+        "suspicious_web_requests": 2,
+        "port_scan_events": 1,
+        "overall_risk": "HIGH",
+        "alerts": [
+            {"ip": "192.168.1.30", "detection": "Port Scan", "severity": "HIGH", "reason": "24 ports"}
+        ],
+    }
+    email_res = send_email_alert(
+        report_data,
+        smtp_host="smtp.example.com",
+        smtp_port=587,
+        sender="logguard@example.com",
+        recipient="soc@example.com",
+        dry_run=True,
+    )
+    assert email_res["dry_run"] is True
+    assert "192.168.1.30" in email_res["preview"]
+
+    db_file = str(tmp_path / "history.db")
+    save_analysis_history(report_data, db_path=db_file)
+    assert len(get_analysis_history(db_path=db_file)) == 1
+    assert len(get_alert_history(db_path=db_file)) == 1

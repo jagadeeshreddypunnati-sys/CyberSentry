@@ -1,19 +1,23 @@
-"""Module 6: LogGuard Interactive Cybersecurity Dashboard (Streamlit + Plotly)."""
+"""Module 6 (Version 2.0): LogGuard Interactive Cybersecurity Dashboard."""
 
 from __future__ import annotations
 
 import os
+from typing import Any, Dict, List
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from analyzer.history import get_analysis_history
+from analyzer.alerts_notifier import send_email_alert
+from analyzer.history import get_alert_history, get_analysis_history
+from analyzer.pdf_report import generate_pdf_bytes
 from analyzer.risk_score import format_txt_report
+from analyzer.threat_intel import enrich_suspicious_ips
 from main import run_analysis_from_contents
 
 st.set_page_config(
-    page_title="LogGuard | Security Log Analyzer",
+    page_title="LogGuard v2.0 | Security Log Analyzer",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -80,9 +84,27 @@ def _load_sample_file(path: str) -> str | None:
     return None
 
 
+def _build_timeline_df(
+    auth_records: List[Dict[str, Any]],
+    access_records: List[Dict[str, Any]],
+    firewall_records: List[Dict[str, Any]],
+) -> pd.DataFrame:
+    rows: List[Dict[str, Any]] = []
+    for rec in auth_records + access_records + firewall_records:
+        ts = rec.get("timestamp")
+        if ts is not None:
+            rows.append({"timestamp": ts, "log_type": rec.get("log_type", "unknown")})
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+    df["minute"] = pd.to_datetime(df["timestamp"]).dt.floor("min")
+    grouped = df.groupby(["minute", "log_type"]).size().reset_index(name="events")
+    return grouped
+
+
 def main() -> None:
-    st.title("🛡️ LogGuard Dashboard")
-    st.caption("MINI SIEM — Security Monitoring & Threat Analysis")
+    st.title("🛡️ LogGuard Dashboard v2.0")
+    st.caption("MINI SIEM — Real-Time Log Monitoring, ML Anomaly Detection & Threat Analysis")
 
     with st.sidebar:
         st.header("Log Input")
@@ -120,6 +142,10 @@ def main() -> None:
         ps_threshold = st.slider("Port-scan unique ports", min_value=5, max_value=50, value=20)
         save_history = st.checkbox("Save run to SQLite history", value=False)
 
+        st.divider()
+        st.header("Threat Intel (Optional)")
+        abuseipdb_key = st.text_input("AbuseIPDB API Key", type="password", placeholder="Optional")
+
     if not any([auth_text, access_text, firewall_text]):
         st.info("Upload at least one log file (`auth.log`, `access.log`, or `firewall.log`) or select Sample Logs to begin analysis.")
         return
@@ -138,9 +164,9 @@ def main() -> None:
     report = result["report_data"]
     alerts = report.get("alerts", [])
     ip_risks = report.get("ip_risks", [])
+    ml_anomalies = report.get("ml_anomalies", [])
     high_risk_alerts = sum(1 for a in alerts if a.get("severity") == "HIGH")
 
-    # Overall Risk Header
     overall = report["overall_risk"]
     st.markdown(
         f"**Overall Risk Status:** <span class='risk-badge-{overall}'>{overall}</span> "
@@ -149,7 +175,6 @@ def main() -> None:
     )
     st.write("")
 
-    # KPI Row
     col1, col2, col3, col4, col5 = st.columns(5)
     kpis = [
         (col1, "Logs Analyzed", f"{report['total_entries']:,}"),
@@ -167,104 +192,245 @@ def main() -> None:
             )
 
     st.write("")
+    tab_overview, tab_ml_intel, tab_realtime, tab_history_alerts = st.tabs(
+        [
+            "📊 Threat Overview & Reports",
+            "🤖 ML Anomalies & Threat Intel",
+            "⚡ Real-Time Log Monitor",
+            "🗄️ History & Email Alerts",
+        ]
+    )
 
-    # Charts Row
-    chart_col1, chart_col2 = st.columns(2)
+    with tab_overview:
+        chart_col1, chart_col2 = st.columns(2)
 
-    with chart_col1:
-        st.subheader("Threat Distribution")
-        if ip_risks:
-            risk_df = pd.DataFrame(ip_risks)
-            dist = risk_df["risk_level"].value_counts().reindex(["HIGH", "MEDIUM", "LOW"], fill_value=0).reset_index()
-            dist.columns = ["Risk Level", "Count"]
-            fig_dist = px.pie(
-                dist,
-                names="Risk Level",
-                values="Count",
-                hole=0.55,
-                color="Risk Level",
-                color_discrete_map={"HIGH": "#EF4444", "MEDIUM": "#F59E0B", "LOW": "#10B981"},
-                template="plotly_dark",
-            )
-            fig_dist.update_layout(
-                paper_bgcolor="#111827",
-                plot_bgcolor="#111827",
-                margin=dict(t=20, b=20, l=20, r=20),
-            )
-            st.plotly_chart(fig_dist, use_container_width=True)
-        else:
-            st.info("No IP records available for chart.")
-
-    with chart_col2:
-        st.subheader("Top Suspicious IP Addresses")
-        if ip_risks:
-            top_df = pd.DataFrame(ip_risks)
-            top_df = top_df[top_df["risk_score"] > 0].head(10)
-            if not top_df.empty:
-                fig_ips = px.bar(
-                    top_df.sort_values("risk_score", ascending=True),
-                    x="risk_score",
-                    y="ip",
-                    orientation="h",
-                    color="risk_level",
+        with chart_col1:
+            st.subheader("Threat Distribution")
+            if ip_risks:
+                risk_df = pd.DataFrame(ip_risks)
+                dist = (
+                    risk_df["risk_level"]
+                    .value_counts()
+                    .reindex(["HIGH", "MEDIUM", "LOW"], fill_value=0)
+                    .reset_index()
+                )
+                dist.columns = ["Risk Level", "Count"]
+                fig_dist = px.pie(
+                    dist,
+                    names="Risk Level",
+                    values="Count",
+                    hole=0.55,
+                    color="Risk Level",
                     color_discrete_map={"HIGH": "#EF4444", "MEDIUM": "#F59E0B", "LOW": "#10B981"},
-                    labels={"risk_score": "Risk Score", "ip": "IP Address", "risk_level": "Risk Level"},
                     template="plotly_dark",
                 )
-                fig_ips.update_layout(
+                fig_dist.update_layout(
                     paper_bgcolor="#111827",
                     plot_bgcolor="#111827",
                     margin=dict(t=20, b=20, l=20, r=20),
                 )
-                st.plotly_chart(fig_ips, use_container_width=True)
+                st.plotly_chart(fig_dist, use_container_width=True)
+
+        with chart_col2:
+            st.subheader("Top Suspicious IP Addresses")
+            if ip_risks:
+                top_df = pd.DataFrame(ip_risks)
+                top_df = top_df[top_df["risk_score"] > 0].head(10)
+                if not top_df.empty:
+                    fig_ips = px.bar(
+                        top_df.sort_values("risk_score", ascending=True),
+                        x="risk_score",
+                        y="ip",
+                        orientation="h",
+                        color="risk_level",
+                        color_discrete_map={"HIGH": "#EF4444", "MEDIUM": "#F59E0B", "LOW": "#10B981"},
+                        labels={"risk_score": "Risk Score", "ip": "IP Address", "risk_level": "Risk Level"},
+                        template="plotly_dark",
+                    )
+                    fig_ips.update_layout(
+                        paper_bgcolor="#111827",
+                        plot_bgcolor="#111827",
+                        margin=dict(t=20, b=20, l=20, r=20),
+                    )
+                    st.plotly_chart(fig_ips, use_container_width=True)
+                else:
+                    st.success("No suspicious IPs detected above threshold.")
+
+        timeline_df = _build_timeline_df(
+            result.get("auth_records", []),
+            result.get("access_records", []),
+            result.get("firewall_records", []),
+        )
+        if not timeline_df.empty:
+            st.subheader("Log Activity Timeline")
+            fig_time = px.area(
+                timeline_df,
+                x="minute",
+                y="events",
+                color="log_type",
+                labels={"minute": "Time", "events": "Log Events", "log_type": "Source"},
+                template="plotly_dark",
+            )
+            fig_time.update_layout(
+                paper_bgcolor="#111827",
+                plot_bgcolor="#111827",
+                margin=dict(t=20, b=20, l=20, r=20),
+            )
+            st.plotly_chart(fig_time, use_container_width=True)
+
+        st.subheader("Recent Security Alerts")
+        if alerts:
+            alerts_df = pd.DataFrame(alerts)[["ip", "detection", "severity", "reason", "timestamp"]]
+            st.dataframe(alerts_df, use_container_width=True, hide_index=True)
+        else:
+            st.success("No security alerts triggered.")
+
+        st.subheader("IP Risk Classification Summary")
+        if ip_risks:
+            st.dataframe(pd.DataFrame(ip_risks), use_container_width=True, hide_index=True)
+
+        st.subheader("Export Security Reports")
+        dl_col1, dl_col2, dl_col3 = st.columns(3)
+        txt_report = format_txt_report(report)
+        csv_report = pd.DataFrame(ip_risks).to_csv(index=False) if ip_risks else ""
+        pdf_bytes = generate_pdf_bytes(report)
+
+        with dl_col1:
+            st.download_button(
+                label="📄 Download TXT Report",
+                data=txt_report,
+                file_name="security_report.txt",
+                mime="text/plain",
+                use_container_width=True,
+            )
+        with dl_col2:
+            st.download_button(
+                label="📊 Download CSV Report",
+                data=csv_report,
+                file_name="security_report.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        with dl_col3:
+            st.download_button(
+                label="📕 Download PDF Report",
+                data=pdf_bytes,
+                file_name="security_report.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+
+    with tab_ml_intel:
+        st.subheader("Machine Learning Behavioral Anomaly Detection (Isolation Forest)")
+        if ml_anomalies:
+            st.dataframe(pd.DataFrame(ml_anomalies), use_container_width=True, hide_index=True)
+        else:
+            st.info("No behavioral outliers flagged (requires at least 4 distinct IP profiles with activity).")
+
+        st.subheader("IP Reputation & Network Scope Enrichment")
+        suspicious_ip_list = [r["ip"] for r in ip_risks if r.get("risk_score", 0) > 0]
+        if suspicious_ip_list:
+            intel_rows = enrich_suspicious_ips(suspicious_ip_list, api_key=abuseipdb_key or None)
+            st.dataframe(pd.DataFrame(intel_rows), use_container_width=True, hide_index=True)
+        else:
+            st.success("No suspicious IPs to enrich.")
+
+    with tab_realtime:
+        st.subheader("Real-Time Log Stream Analyzer")
+        st.caption("Paste live SSH, web, or firewall log lines below to inspect them immediately.")
+        live_log_type = st.selectbox("Log Format", ["Auto-Detect", "auth", "access", "firewall"])
+        live_text = st.text_area(
+            "Paste Live Log Lines",
+            height=180,
+            placeholder="Dec 12 10:20:01 server sshd[1201]: Failed password for root from 192.168.1.99 port 5001 ssh2",
+        )
+        if st.button("Analyze Live Stream"):
+            if live_text.strip():
+                kwargs: Dict[str, Any] = {"save_to_disk": False}
+                if live_log_type == "auth":
+                    kwargs["auth_content"] = live_text
+                elif live_log_type == "access":
+                    kwargs["access_content"] = live_text
+                elif live_log_type == "firewall":
+                    kwargs["firewall_content"] = live_text
+                else:
+                    # Simple heuristic auto-dispatch
+                    kwargs["auth_content"] = live_text
+                    kwargs["access_content"] = live_text
+                    kwargs["firewall_content"] = live_text
+
+                live_res = run_analysis_from_contents(
+                    **kwargs,
+                    brute_force_threshold=bf_threshold,
+                    brute_force_window_minutes=bf_window,
+                    port_scan_threshold=ps_threshold,
+                )
+                live_report = live_res["report_data"]
+                st.write(f"**Overall Risk:** `{live_report['overall_risk']}` | **Alerts:** `{len(live_report['alerts'])}`")
+                if live_report["alerts"]:
+                    st.dataframe(pd.DataFrame(live_report["alerts"]), use_container_width=True, hide_index=True)
+                else:
+                    st.success("No threats detected in the pasted log stream.")
             else:
-                st.success("No suspicious IPs detected above threshold.")
-        else:
-            st.info("No IP records available.")
+                st.warning("Paste at least one log line before clicking Analyze.")
 
-    # Alerts Table
-    st.subheader("Recent Security Alerts")
-    if alerts:
-        alerts_df = pd.DataFrame(alerts)[["ip", "detection", "severity", "reason", "timestamp"]]
-        st.dataframe(alerts_df, use_container_width=True, hide_index=True)
-    else:
-        st.success("No security alerts triggered.")
-
-    # IP Risk Summary Table
-    st.subheader("IP Risk Classification Summary")
-    if ip_risks:
-        st.dataframe(pd.DataFrame(ip_risks), use_container_width=True, hide_index=True)
-
-    # Report Downloads
-    st.subheader("Export Security Reports")
-    dl_col1, dl_col2 = st.columns(2)
-    txt_report = format_txt_report(report)
-    csv_report = pd.DataFrame(ip_risks).to_csv(index=False) if ip_risks else ""
-
-    with dl_col1:
-        st.download_button(
-            label="📄 Download TXT Security Report",
-            data=txt_report,
-            file_name="security_report.txt",
-            mime="text/plain",
-            use_container_width=True,
-        )
-    with dl_col2:
-        st.download_button(
-            label="📊 Download CSV Security Report",
-            data=csv_report,
-            file_name="security_report.csv",
-            mime="text/csv",
-            use_container_width=True,
-        )
-
-    # Optional SQLite Analysis History
-    with st.expander("Analysis History (SQLite)"):
-        history_rows = get_analysis_history(os.path.join("reports", "history.db"))
+    with tab_history_alerts:
+        st.subheader("Historical Analysis Runs (SQLite)")
+        db_path = os.path.join("reports", "history.db")
+        history_rows = get_analysis_history(db_path)
         if history_rows:
-            st.dataframe(pd.DataFrame(history_rows), use_container_width=True, hide_index=True)
+            hist_df = pd.DataFrame(history_rows)
+            st.dataframe(hist_df, use_container_width=True, hide_index=True)
+            if len(hist_df) > 1:
+                fig_hist = px.line(
+                    hist_df.sort_values("id"),
+                    x="generated_at",
+                    y=["failed_login_attempts", "suspicious_web_requests", "port_scan_events"],
+                    labels={"generated_at": "Run Timestamp", "value": "Count", "variable": "Metric"},
+                    template="plotly_dark",
+                )
+                fig_hist.update_layout(paper_bgcolor="#111827", plot_bgcolor="#111827")
+                st.plotly_chart(fig_hist, use_container_width=True)
         else:
-            st.caption("No saved history runs yet. Enable 'Save run to SQLite history' in the sidebar to record runs.")
+            st.caption("No saved history runs yet. Enable 'Save run to SQLite history' in the sidebar.")
+
+        st.subheader("Historical Alerts Log")
+        alert_hist = get_alert_history(db_path)
+        if alert_hist:
+            st.dataframe(pd.DataFrame(alert_hist), use_container_width=True, hide_index=True)
+
+        st.divider()
+        st.subheader("Email Security Alert Notification")
+        with st.form("email_alert_form"):
+            e_col1, e_col2 = st.columns(2)
+            with e_col1:
+                smtp_host = st.text_input("SMTP Host", value="smtp.gmail.com")
+                smtp_port = st.number_input("SMTP Port", value=587, min_value=1, max_value=65535)
+                sender = st.text_input("Sender Email", value="logguard@example.com")
+            with e_col2:
+                recipient = st.text_input("Recipient Email", value="soc@example.com")
+                smtp_user = st.text_input("SMTP Username", value="")
+                smtp_pass = st.text_input("SMTP Password", type="password", value="")
+            dry_run = st.checkbox("Dry-Run Preview Only (do not send actual email)", value=True)
+            submitted = st.form_submit_button("Send / Preview High-Risk Alert")
+            if submitted:
+                email_res = send_email_alert(
+                    report,
+                    smtp_host=smtp_host,
+                    smtp_port=int(smtp_port),
+                    sender=sender,
+                    recipient=recipient,
+                    username=smtp_user,
+                    password=smtp_pass,
+                    dry_run=dry_run,
+                )
+                if email_res.get("dry_run"):
+                    st.info(email_res["message"])
+                    st.code(email_res["preview"], language="text")
+                elif email_res.get("sent"):
+                    st.success(email_res["message"])
+                else:
+                    st.error(email_res["message"])
 
     st.divider()
     st.caption(

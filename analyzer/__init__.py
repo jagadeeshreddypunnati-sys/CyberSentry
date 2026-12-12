@@ -1,26 +1,42 @@
 """LogGuard analyzer package for parsing logs and detecting security threats."""
 
+from analyzer.alerts_notifier import build_alert_email, send_email_alert
+from analyzer.brute_force import detect_brute_force
+from analyzer.history import get_alert_history, get_analysis_history, save_analysis_history
+from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import (
     detect_log_type,
     parse_log_content,
     parse_log_file,
     validate_log_file,
 )
-from analyzer.brute_force import detect_brute_force
-from analyzer.web_detection import detect_web_attacks
+from analyzer.pdf_report import generate_pdf_bytes, save_pdf_report
 from analyzer.port_scan import detect_port_scans
-from analyzer.suspicious_ip import identify_suspicious_ips
 from analyzer.risk_score import calculate_risk_scores, generate_report_data
+from analyzer.suspicious_ip import identify_suspicious_ips
+from analyzer.threat_intel import check_ip_reputation, classify_ip_scope, enrich_suspicious_ips
+from analyzer.web_detection import detect_web_attacks
 
 __all__ = [
+    "build_alert_email",
+    "send_email_alert",
+    "detect_brute_force",
+    "get_alert_history",
+    "get_analysis_history",
+    "save_analysis_history",
+    "detect_ml_anomalies",
     "detect_log_type",
     "parse_log_content",
     "parse_log_file",
     "validate_log_file",
-    "detect_brute_force",
-    "detect_web_attacks",
+    "generate_pdf_bytes",
+    "save_pdf_report",
     "detect_port_scans",
-    "identify_suspicious_ips",
     "calculate_risk_scores",
     "generate_report_data",
+    "identify_suspicious_ips",
+    "check_ip_reputation",
+    "classify_ip_scope",
+    "enrich_suspicious_ips",
+    "detect_web_attacks",
 ]

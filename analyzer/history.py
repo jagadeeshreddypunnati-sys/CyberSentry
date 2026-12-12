@@ -1,4 +1,4 @@
-"""Optional SQLite storage for LogGuard analysis history."""
+"""SQLite storage for LogGuard analysis runs and historical alerts."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 
 
 def init_db(db_path: str = "reports/history.db") -> None:
-    """Create the analysis_history table if it does not exist."""
+    """Create analysis_history and alert_history tables if they do not exist."""
     os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -26,11 +26,23 @@ def init_db(db_path: str = "reports/history.db") -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS alert_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                generated_at TEXT NOT NULL,
+                ip TEXT NOT NULL,
+                detection TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                reason TEXT NOT NULL
+            )
+            """
+        )
         conn.commit()
 
 
 def save_analysis_history(report_data: Dict[str, Any], db_path: str = "reports/history.db") -> None:
-    """Persist a summary row of an analysis run into SQLite."""
+    """Persist a summary row and its individual alerts into SQLite."""
     init_db(db_path)
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -51,6 +63,20 @@ def save_analysis_history(report_data: Dict[str, Any], db_path: str = "reports/h
                 report_data["overall_risk"],
             ),
         )
+        for alert in report_data.get("alerts", []):
+            conn.execute(
+                """
+                INSERT INTO alert_history (generated_at, ip, detection, severity, reason)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    report_data["generated_at"],
+                    str(alert.get("ip", "")),
+                    str(alert.get("detection", "")),
+                    str(alert.get("severity", "LOW")),
+                    str(alert.get("reason", "")),
+                ),
+            )
         conn.commit()
 
 
@@ -63,6 +89,20 @@ def get_analysis_history(db_path: str = "reports/history.db", limit: int = 20) -
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT * FROM analysis_history ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_alert_history(db_path: str = "reports/history.db", limit: int = 50) -> List[Dict[str, Any]]:
+    """Fetch recent individual historical alerts from SQLite."""
+    if not os.path.exists(db_path):
+        return []
+    init_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM alert_history ORDER BY id DESC LIMIT ?",
             (limit,),
         ).fetchall()
     return [dict(row) for row in rows]
