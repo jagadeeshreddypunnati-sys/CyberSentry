@@ -1,14 +1,14 @@
 ================================
        LOGGUARD SECURITY REPORT
 ================================
-Analysis Timestamp: 2026-12-12 15:01:51
+Analysis Timestamp: 2026-12-12 15:19:47
 
 Total Log Entries: 86
 Unique IP Addresses: 7
 Malformed/Skipped Lines: 0
 Failed Login Attempts: 29
 Possible Brute Force Attacks: 2
-Suspicious Web Requests: 10
+Suspicious Web Requests: 11
 Possible Port Scans: 1
 Overall Risk: HIGH
 
@@ -17,7 +17,7 @@ DETECTED SECURITY ALERTS
 --------------------------------
 1. [HIGH] 192.168.1.10 - Brute Force: Possible brute-force attack: 15 failed login attempts within 5 minutes (total: 15).
 2. [HIGH] 192.168.1.30 - Brute Force: Possible brute-force attack: 10 failed login attempts within 5 minutes (total: 10).
-3. [HIGH] 192.168.1.10 - Suspicious Web Activity: Possible SQL injection pattern; Possible directory traversal pattern; Sensitive path probing
+3. [HIGH] 192.168.1.10 - Suspicious Web Activity: Automated vulnerability scanner user-agent; Possible SQL injection pattern; Possible directory traversal pattern; Sensitive path probing
 4. [HIGH] 192.168.1.30 - Port Scan: Possible port scanning activity: 24 unique destination ports probed within 5 minutes (sample: [21, 22, 23, 25, 53]).
 5. [MEDIUM] 192.168.1.50 - Suspicious Web Activity: Excessive HTTP 404 responses (5); Repeated login page requests (6 total, 5 denied); Sensitive path probing
 
@@ -25,7 +25,7 @@ DETECTED SECURITY ALERTS
 IP RISK SUMMARY
 --------------------------------
 - 192.168.1.30 | Risk: HIGH (Score: 80) | Brute-force threshold exceeded (10 failed logins: +40); Port scan activity (24 unique ports: +40)
-- 192.168.1.10 | Risk: HIGH (Score: 70) | Brute-force threshold exceeded (15 failed logins: +40); Repeated suspicious web requests (5: +30)
+- 192.168.1.10 | Risk: HIGH (Score: 70) | Brute-force threshold exceeded (15 failed logins: +40); Repeated suspicious web requests (6: +30)
 - 192.168.1.50 | Risk: MEDIUM (Score: 30) | Repeated suspicious web requests (5: +30)
 
 ================================

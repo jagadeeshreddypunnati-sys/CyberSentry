@@ -1,4 +1,6 @@
-"""Module 6 (Version 2.0): LogGuard Interactive Cybersecurity Dashboard."""
+"""LogGuard v3.0: Professional SOC / SIEM Dashboard with Live Surroundings Telemetry,
+Predictive Threat Outcomes, MITRE ATT&CK Mapping, and Dark/Light Mode.
+"""
 
 from __future__ import annotations
 
@@ -7,74 +9,128 @@ from typing import Any, Dict, List
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from analyzer.alerts_notifier import send_email_alert
 from analyzer.history import get_alert_history, get_analysis_history
+from analyzer.live_collector import collect_live_network_telemetry
 from analyzer.pdf_report import generate_pdf_bytes
 from analyzer.risk_score import format_txt_report
 from analyzer.threat_intel import enrich_suspicious_ips
 from main import run_analysis_from_contents
 
 st.set_page_config(
-    page_title="LogGuard v2.0 | Security Log Analyzer",
+    page_title="LogGuard SOC | Threat Detection & Prediction",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-st.markdown(
-    """
-    <style>
-    .stApp {
-        background-color: #0B1120;
-        color: #F3F4F6;
-    }
-    .kpi-card {
-        background: #111827;
-        border: 1px solid #1F2937;
-        border-radius: 10px;
-        padding: 16px 20px;
-        text-align: left;
-    }
-    .kpi-label {
-        font-size: 0.85rem;
-        color: #9CA3AF;
-        margin-bottom: 4px;
-    }
-    .kpi-value {
-        font-size: 1.8rem;
-        font-weight: 700;
-        color: #F9FAFB;
-    }
-    .risk-badge-HIGH {
-        background-color: rgba(239, 68, 68, 0.2);
-        color: #F87171;
-        border: 1px solid #EF4444;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-weight: 700;
-    }
-    .risk-badge-MEDIUM {
-        background-color: rgba(245, 158, 11, 0.2);
-        color: #FBBF24;
-        border: 1px solid #F59E0B;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-weight: 700;
-    }
-    .risk-badge-LOW {
-        background-color: rgba(16, 185, 129, 0.2);
-        color: #34D399;
-        border: 1px solid #10B981;
-        padding: 4px 12px;
-        border-radius: 999px;
-        font-weight: 700;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+
+def _apply_theme(dark_mode: bool) -> Dict[str, str]:
+    """Inject professional Dark SOC or Light Enterprise CSS and return chart palette."""
+    if dark_mode:
+        palette = {
+            "bg": "#070B14",
+            "card": "#0F172A",
+            "border": "#1E293B",
+            "text": "#F1F5F9",
+            "muted": "#94A3B8",
+            "accent": "#00D4FF",
+            "plotly_template": "plotly_dark",
+            "chart_bg": "#0F172A",
+        }
+    else:
+        palette = {
+            "bg": "#F8FAFC",
+            "card": "#FFFFFF",
+            "border": "#E2E8F0",
+            "text": "#0F172A",
+            "muted": "#64748B",
+            "accent": "#0284C7",
+            "plotly_template": "plotly_white",
+            "chart_bg": "#FFFFFF",
+        }
+
+    st.markdown(
+        f"""
+        <style>
+        .stApp {{
+            background-color: {palette['bg']};
+            color: {palette['text']};
+        }}
+        .soc-header {{
+            background: linear-gradient(135deg, {palette['card']} 0%, {palette['bg']} 100%);
+            border: 1px solid {palette['border']};
+            border-left: 4px solid {palette['accent']};
+            border-radius: 12px;
+            padding: 18px 24px;
+            margin-bottom: 18px;
+        }}
+        .soc-title {{
+            font-size: 1.75rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: {palette['text']};
+            margin: 0;
+        }}
+        .soc-subtitle {{
+            font-size: 0.9rem;
+            color: {palette['muted']};
+            margin-top: 4px;
+        }}
+        .kpi-card {{
+            background: {palette['card']};
+            border: 1px solid {palette['border']};
+            border-radius: 12px;
+            padding: 16px 20px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        }}
+        .kpi-label {{
+            font-size: 0.78rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: {palette['muted']};
+            margin-bottom: 6px;
+        }}
+        .kpi-value {{
+            font-size: 1.85rem;
+            font-weight: 800;
+            color: {palette['text']};
+        }}
+        .risk-badge-HIGH {{
+            background-color: rgba(239, 68, 68, 0.16);
+            color: #EF4444;
+            border: 1px solid #EF4444;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.85rem;
+        }}
+        .risk-badge-MEDIUM {{
+            background-color: rgba(245, 158, 11, 0.16);
+            color: #F59E0B;
+            border: 1px solid #F59E0B;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.85rem;
+        }}
+        .risk-badge-LOW {{
+            background-color: rgba(16, 185, 129, 0.16);
+            color: #10B981;
+            border: 1px solid #10B981;
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.85rem;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    return palette
 
 
 def _load_sample_file(path: str) -> str | None:
@@ -98,31 +154,46 @@ def _build_timeline_df(
         return pd.DataFrame()
     df = pd.DataFrame(rows)
     df["minute"] = pd.to_datetime(df["timestamp"]).dt.floor("min")
-    grouped = df.groupby(["minute", "log_type"]).size().reset_index(name="events")
-    return grouped
+    return df.groupby(["minute", "log_type"]).size().reset_index(name="events")
 
 
 def main() -> None:
-    st.title("🛡️ LogGuard Dashboard v2.0")
-    st.caption("MINI SIEM — Real-Time Log Monitoring, ML Anomaly Detection & Threat Analysis")
-
     with st.sidebar:
-        st.header("Log Input")
+        st.title("🛡️ LogGuard SOC")
+        dark_mode = st.toggle("🌙 Dark SOC Mode", value=True)
+        st.divider()
+
+        st.header("Telemetry & Log Source")
         source_mode = st.radio(
-            "Select Log Source",
-            ["Use Built-in Sample Logs", "Upload Custom Log Files"],
-            index=0,
+            "Select Input Mode",
+            [
+                "Live Host & Network Surroundings",
+                "Built-in Sample Logs",
+                "Upload Custom Log Files",
+            ],
+            index=1,
         )
 
         auth_text = None
         access_text = None
         firewall_text = None
+        live_telemetry: Dict[str, Any] | None = None
+        extra_fw_records: List[Dict[str, Any]] = []
 
-        if source_mode == "Use Built-in Sample Logs":
+        if source_mode == "Live Host & Network Surroundings":
+            if st.button("🔄 Scan Live Surroundings Now", use_container_width=True):
+                st.rerun()
+            live_telemetry = collect_live_network_telemetry()
+            extra_fw_records = live_telemetry.get("firewall_records", [])
+            st.success(
+                f"Captured {live_telemetry['total_connections']} live connections on `{live_telemetry['hostname']}`"
+            )
+        elif source_mode == "Built-in Sample Logs":
             auth_text = _load_sample_file(os.path.join("data", "auth.log"))
             access_text = _load_sample_file(os.path.join("data", "access.log"))
             firewall_text = _load_sample_file(os.path.join("data", "firewall.log"))
-            st.success("Loaded sample datasets from `data/`")
+            # Also capture a lightweight live snapshot for the Surroundings tab
+            live_telemetry = collect_live_network_telemetry(max_connections=100)
         else:
             auth_file = st.file_uploader("Upload SSH `auth.log`", type=["log", "txt"])
             access_file = st.file_uploader("Upload Web `access.log`", type=["log", "txt"])
@@ -134,6 +205,7 @@ def main() -> None:
                 access_text = access_file.getvalue().decode("utf-8", errors="replace")
             if firewall_file is not None:
                 firewall_text = firewall_file.getvalue().decode("utf-8", errors="replace")
+            live_telemetry = collect_live_network_telemetry(max_connections=100)
 
         st.divider()
         st.header("Detection Thresholds")
@@ -146,14 +218,17 @@ def main() -> None:
         st.header("Threat Intel (Optional)")
         abuseipdb_key = st.text_input("AbuseIPDB API Key", type="password", placeholder="Optional")
 
-    if not any([auth_text, access_text, firewall_text]):
-        st.info("Upload at least one log file (`auth.log`, `access.log`, or `firewall.log`) or select Sample Logs to begin analysis.")
+    palette = _apply_theme(dark_mode)
+
+    if not any([auth_text, access_text, firewall_text, extra_fw_records]):
+        st.info("No log entries or active remote connections found yet. Upload a log file or switch to Sample/Live mode.")
         return
 
     result = run_analysis_from_contents(
         auth_content=auth_text,
         access_content=access_text,
         firewall_content=firewall_text,
+        extra_firewall_records=extra_fw_records,
         brute_force_threshold=bf_threshold,
         brute_force_window_minutes=bf_window,
         port_scan_threshold=ps_threshold,
@@ -161,27 +236,45 @@ def main() -> None:
         output_dir="reports",
         record_history=save_history,
     )
+
     report = result["report_data"]
     alerts = report.get("alerts", [])
     ip_risks = report.get("ip_risks", [])
     ml_anomalies = report.get("ml_anomalies", [])
+    prediction = report.get("threat_prediction", {})
     high_risk_alerts = sum(1 for a in alerts if a.get("severity") == "HIGH")
-
     overall = report["overall_risk"]
+
+    # Hero Command Header
     st.markdown(
-        f"**Overall Risk Status:** <span class='risk-badge-{overall}'>{overall}</span> "
-        f"&nbsp;&nbsp;|&nbsp;&nbsp; **Analyzed at:** `{report['generated_at']}`",
+        f"""
+        <div class="soc-header">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                <div>
+                    <p class="soc-title">🛡️ LogGuard Security Operations Center</p>
+                    <p class="soc-subtitle">
+                        Mode: <b>{source_mode}</b> &nbsp;|&nbsp;
+                        Analyzed: <code>{report['generated_at']}</code> &nbsp;|&nbsp;
+                        Forecast: <b>{prediction.get('overall_forecast', 'NORMAL')}</b>
+                    </p>
+                </div>
+                <div>
+                    <span class="risk-badge-{overall}">OVERALL RISK: {overall}</span>
+                </div>
+            </div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
-    st.write("")
 
+    # KPI Row
     col1, col2, col3, col4, col5 = st.columns(5)
     kpis = [
-        (col1, "Logs Analyzed", f"{report['total_entries']:,}"),
+        (col1, "Events Analyzed", f"{report['total_entries']:,}"),
         (col2, "Unique IPs", f"{report['unique_ips']:,}"),
         (col3, "Failed Logins", f"{report['failed_login_attempts']:,}"),
-        (col4, "Suspicious Events", f"{len(alerts):,}"),
-        (col5, "High-Risk Alerts", f"{high_risk_alerts:,}"),
+        (col4, "Active Alerts", f"{len(alerts):,}"),
+        (col5, "Escalation Prob.", f"{prediction.get('max_escalation_probability', 0)}%"),
     ]
     for col, label, value in kpis:
         with col:
@@ -192,20 +285,47 @@ def main() -> None:
             )
 
     st.write("")
-    tab_overview, tab_ml_intel, tab_realtime, tab_history_alerts = st.tabs(
+    tab_overview, tab_live, tab_ml_intel, tab_history_alerts = st.tabs(
         [
-            "📊 Threat Overview & Reports",
+            "🎯 Threat Overview & Predictions",
+            "📡 Live Surroundings Telemetry",
             "🤖 ML Anomalies & Threat Intel",
-            "⚡ Real-Time Log Monitor",
             "🗄️ History & Email Alerts",
         ]
     )
 
     with tab_overview:
-        chart_col1, chart_col2 = st.columns(2)
+        c1, c2, c3 = st.columns([1, 1, 1.2])
 
-        with chart_col1:
-            st.subheader("Threat Distribution")
+        with c1:
+            st.subheader("Escalation Risk Gauge")
+            max_prob = prediction.get("max_escalation_probability", 0)
+            fig_gauge = go.Figure(
+                go.Indicator(
+                    mode="gauge+number",
+                    value=max_prob,
+                    number={"suffix": "%"},
+                    gauge={
+                        "axis": {"range": [0, 100]},
+                        "bar": {"color": palette["accent"]},
+                        "steps": [
+                            {"range": [0, 35], "color": "rgba(16, 185, 129, 0.25)"},
+                            {"range": [35, 70], "color": "rgba(245, 158, 11, 0.25)"},
+                            {"range": [70, 100], "color": "rgba(239, 68, 68, 0.30)"},
+                        ],
+                    },
+                )
+            )
+            fig_gauge.update_layout(
+                template=palette["plotly_template"],
+                paper_bgcolor=palette["chart_bg"],
+                height=280,
+                margin=dict(t=25, b=10, l=20, r=20),
+            )
+            st.plotly_chart(fig_gauge, use_container_width=True)
+
+        with c2:
+            st.subheader("IP Risk Distribution")
             if ip_risks:
                 risk_df = pd.DataFrame(ip_risks)
                 dist = (
@@ -219,23 +339,24 @@ def main() -> None:
                     dist,
                     names="Risk Level",
                     values="Count",
-                    hole=0.55,
+                    hole=0.58,
                     color="Risk Level",
                     color_discrete_map={"HIGH": "#EF4444", "MEDIUM": "#F59E0B", "LOW": "#10B981"},
-                    template="plotly_dark",
+                    template=palette["plotly_template"],
                 )
                 fig_dist.update_layout(
-                    paper_bgcolor="#111827",
-                    plot_bgcolor="#111827",
+                    paper_bgcolor=palette["chart_bg"],
+                    plot_bgcolor=palette["chart_bg"],
+                    height=280,
                     margin=dict(t=20, b=20, l=20, r=20),
                 )
                 st.plotly_chart(fig_dist, use_container_width=True)
 
-        with chart_col2:
-            st.subheader("Top Suspicious IP Addresses")
+        with c3:
+            st.subheader("Top Suspicious IPs")
             if ip_risks:
                 top_df = pd.DataFrame(ip_risks)
-                top_df = top_df[top_df["risk_score"] > 0].head(10)
+                top_df = top_df[top_df["risk_score"] > 0].head(8)
                 if not top_df.empty:
                     fig_ips = px.bar(
                         top_df.sort_values("risk_score", ascending=True),
@@ -244,12 +365,13 @@ def main() -> None:
                         orientation="h",
                         color="risk_level",
                         color_discrete_map={"HIGH": "#EF4444", "MEDIUM": "#F59E0B", "LOW": "#10B981"},
-                        labels={"risk_score": "Risk Score", "ip": "IP Address", "risk_level": "Risk Level"},
-                        template="plotly_dark",
+                        labels={"risk_score": "Risk Score", "ip": "IP", "risk_level": "Level"},
+                        template=palette["plotly_template"],
                     )
                     fig_ips.update_layout(
-                        paper_bgcolor="#111827",
-                        plot_bgcolor="#111827",
+                        paper_bgcolor=palette["chart_bg"],
+                        plot_bgcolor=palette["chart_bg"],
+                        height=280,
                         margin=dict(t=20, b=20, l=20, r=20),
                     )
                     st.plotly_chart(fig_ips, use_container_width=True)
@@ -262,32 +384,36 @@ def main() -> None:
             result.get("firewall_records", []),
         )
         if not timeline_df.empty:
-            st.subheader("Log Activity Timeline")
+            st.subheader("Multi-Source Activity Timeline")
             fig_time = px.area(
                 timeline_df,
                 x="minute",
                 y="events",
                 color="log_type",
-                labels={"minute": "Time", "events": "Log Events", "log_type": "Source"},
-                template="plotly_dark",
+                labels={"minute": "Time", "events": "Events", "log_type": "Source"},
+                template=palette["plotly_template"],
             )
             fig_time.update_layout(
-                paper_bgcolor="#111827",
-                plot_bgcolor="#111827",
+                paper_bgcolor=palette["chart_bg"],
+                plot_bgcolor=palette["chart_bg"],
+                height=260,
                 margin=dict(t=20, b=20, l=20, r=20),
             )
             st.plotly_chart(fig_time, use_container_width=True)
 
-        st.subheader("Recent Security Alerts")
+        st.subheader("Predictive Threat Outcomes & Recommended Mitigations")
+        ip_preds = prediction.get("ip_predictions", [])
+        if ip_preds:
+            st.dataframe(pd.DataFrame(ip_preds), use_container_width=True, hide_index=True)
+        else:
+            st.success("No threat escalation predicted.")
+
+        st.subheader("MITRE ATT&CK Enriched Security Alerts")
         if alerts:
-            alerts_df = pd.DataFrame(alerts)[["ip", "detection", "severity", "reason", "timestamp"]]
-            st.dataframe(alerts_df, use_container_width=True, hide_index=True)
+            cols = [c for c in ["mitre_id", "mitre_tactic", "ip", "detection", "severity", "reason", "timestamp"] if c in alerts[0]]
+            st.dataframe(pd.DataFrame(alerts)[cols], use_container_width=True, hide_index=True)
         else:
             st.success("No security alerts triggered.")
-
-        st.subheader("IP Risk Classification Summary")
-        if ip_risks:
-            st.dataframe(pd.DataFrame(ip_risks), use_container_width=True, hide_index=True)
 
         st.subheader("Export Security Reports")
         dl_col1, dl_col2, dl_col3 = st.columns(3)
@@ -296,29 +422,26 @@ def main() -> None:
         pdf_bytes = generate_pdf_bytes(report)
 
         with dl_col1:
-            st.download_button(
-                label="📄 Download TXT Report",
-                data=txt_report,
-                file_name="security_report.txt",
-                mime="text/plain",
-                use_container_width=True,
-            )
+            st.download_button("📄 Download TXT", data=txt_report, file_name="security_report.txt", mime="text/plain", use_container_width=True)
         with dl_col2:
-            st.download_button(
-                label="📊 Download CSV Report",
-                data=csv_report,
-                file_name="security_report.csv",
-                mime="text/csv",
-                use_container_width=True,
-            )
+            st.download_button("📊 Download CSV", data=csv_report, file_name="security_report.csv", mime="text/csv", use_container_width=True)
         with dl_col3:
-            st.download_button(
-                label="📕 Download PDF Report",
-                data=pdf_bytes,
-                file_name="security_report.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
+            st.download_button("📕 Download PDF", data=pdf_bytes, file_name="security_report.pdf", mime="application/pdf", use_container_width=True)
+
+    with tab_live:
+        st.subheader("Live Host & Network Surroundings Telemetry")
+        if live_telemetry:
+            h1, h2, h3, h4 = st.columns(4)
+            h1.metric("Host", live_telemetry["hostname"])
+            h2.metric("OS", live_telemetry["os"])
+            h3.metric("CPU Usage", f"{live_telemetry['cpu_percent']}%")
+            h4.metric("Memory Usage", f"{live_telemetry['memory_percent']}%")
+
+            st.write(f"**Listening Ports:** `{live_telemetry['listening_ports']}`")
+            if live_telemetry["connections"]:
+                st.dataframe(pd.DataFrame(live_telemetry["connections"]), use_container_width=True, hide_index=True)
+            else:
+                st.info("No active network connections captured.")
 
     with tab_ml_intel:
         st.subheader("Machine Learning Behavioral Anomaly Detection (Isolation Forest)")
@@ -335,45 +458,6 @@ def main() -> None:
         else:
             st.success("No suspicious IPs to enrich.")
 
-    with tab_realtime:
-        st.subheader("Real-Time Log Stream Analyzer")
-        st.caption("Paste live SSH, web, or firewall log lines below to inspect them immediately.")
-        live_log_type = st.selectbox("Log Format", ["Auto-Detect", "auth", "access", "firewall"])
-        live_text = st.text_area(
-            "Paste Live Log Lines",
-            height=180,
-            placeholder="Dec 12 10:20:01 server sshd[1201]: Failed password for root from 192.168.1.99 port 5001 ssh2",
-        )
-        if st.button("Analyze Live Stream"):
-            if live_text.strip():
-                kwargs: Dict[str, Any] = {"save_to_disk": False}
-                if live_log_type == "auth":
-                    kwargs["auth_content"] = live_text
-                elif live_log_type == "access":
-                    kwargs["access_content"] = live_text
-                elif live_log_type == "firewall":
-                    kwargs["firewall_content"] = live_text
-                else:
-                    # Simple heuristic auto-dispatch
-                    kwargs["auth_content"] = live_text
-                    kwargs["access_content"] = live_text
-                    kwargs["firewall_content"] = live_text
-
-                live_res = run_analysis_from_contents(
-                    **kwargs,
-                    brute_force_threshold=bf_threshold,
-                    brute_force_window_minutes=bf_window,
-                    port_scan_threshold=ps_threshold,
-                )
-                live_report = live_res["report_data"]
-                st.write(f"**Overall Risk:** `{live_report['overall_risk']}` | **Alerts:** `{len(live_report['alerts'])}`")
-                if live_report["alerts"]:
-                    st.dataframe(pd.DataFrame(live_report["alerts"]), use_container_width=True, hide_index=True)
-                else:
-                    st.success("No threats detected in the pasted log stream.")
-            else:
-                st.warning("Paste at least one log line before clicking Analyze.")
-
     with tab_history_alerts:
         st.subheader("Historical Analysis Runs (SQLite)")
         db_path = os.path.join("reports", "history.db")
@@ -387,9 +471,9 @@ def main() -> None:
                     x="generated_at",
                     y=["failed_login_attempts", "suspicious_web_requests", "port_scan_events"],
                     labels={"generated_at": "Run Timestamp", "value": "Count", "variable": "Metric"},
-                    template="plotly_dark",
+                    template=palette["plotly_template"],
                 )
-                fig_hist.update_layout(paper_bgcolor="#111827", plot_bgcolor="#111827")
+                fig_hist.update_layout(paper_bgcolor=palette["chart_bg"], plot_bgcolor=palette["chart_bg"])
                 st.plotly_chart(fig_hist, use_container_width=True)
         else:
             st.caption("No saved history runs yet. Enable 'Save run to SQLite history' in the sidebar.")
@@ -434,8 +518,8 @@ def main() -> None:
 
     st.divider()
     st.caption(
-        "Disclaimer: LogGuard detects suspicious patterns for educational and authorized cybersecurity monitoring. "
-        "Alerts indicate potential suspicious activity and do not prove that an attack succeeded."
+        "Disclaimer: LogGuard is designed strictly for educational and authorized cybersecurity monitoring. "
+        "Detections and predictions indicate suspicious patterns and do not prove that an attack succeeded."
     )
 
 

@@ -12,6 +12,7 @@ from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content, validate_log_file
 from analyzer.pdf_report import save_pdf_report
 from analyzer.port_scan import detect_port_scans
+from analyzer.predictor import enrich_alerts_with_mitre, predict_threat_outcomes
 from analyzer.risk_score import (
     calculate_risk_scores,
     format_txt_report,
@@ -26,6 +27,7 @@ def run_analysis_from_contents(
     auth_content: Optional[str] = None,
     access_content: Optional[str] = None,
     firewall_content: Optional[str] = None,
+    extra_firewall_records: Optional[List[Dict[str, Any]]] = None,
     brute_force_threshold: int = 5,
     brute_force_window_minutes: int = 5,
     port_scan_threshold: int = 20,
@@ -47,7 +49,7 @@ def run_analysis_from_contents(
 
     auth_records = auth_parsed["records"]
     access_records = access_parsed["records"]
-    firewall_records = firewall_parsed["records"]
+    firewall_records = firewall_parsed["records"] + (extra_firewall_records or [])
 
     all_ips: List[str] = []
     for rec in auth_records + access_records + firewall_records:
@@ -59,6 +61,7 @@ def run_analysis_from_contents(
         auth_parsed["parsed_count"]
         + access_parsed["parsed_count"]
         + firewall_parsed["parsed_count"]
+        + len(extra_firewall_records or [])
     )
     malformed_count = (
         auth_parsed["malformed_count"]
@@ -89,12 +92,14 @@ def run_analysis_from_contents(
         risk_result=risk_result,
         malformed_count=malformed_count,
     )
+    report_data["alerts"] = enrich_alerts_with_mitre(report_data.get("alerts", []))
     report_data["suspicious_ips"] = suspicious_ips
     report_data["ml_anomalies"] = detect_ml_anomalies(risk_result.get("ip_risks", []))
+    report_data["threat_prediction"] = predict_threat_outcomes(report_data)
     report_data["parsed_counts"] = {
         "auth": auth_parsed["parsed_count"],
         "access": access_parsed["parsed_count"],
-        "firewall": firewall_parsed["parsed_count"],
+        "firewall": firewall_parsed["parsed_count"] + len(extra_firewall_records or []),
     }
 
     report_paths: Dict[str, str] = {}

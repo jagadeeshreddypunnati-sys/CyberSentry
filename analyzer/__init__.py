@@ -3,6 +3,7 @@
 from analyzer.alerts_notifier import build_alert_email, send_email_alert
 from analyzer.brute_force import detect_brute_force
 from analyzer.history import get_alert_history, get_analysis_history, save_analysis_history
+from analyzer.live_collector import collect_live_network_telemetry, tail_log_file
 from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import (
     detect_log_type,
@@ -12,6 +13,7 @@ from analyzer.parser import (
 )
 from analyzer.pdf_report import generate_pdf_bytes, save_pdf_report
 from analyzer.port_scan import detect_port_scans
+from analyzer.predictor import enrich_alerts_with_mitre, predict_threat_outcomes
 from analyzer.risk_score import calculate_risk_scores, generate_report_data
 from analyzer.suspicious_ip import identify_suspicious_ips
 from analyzer.threat_intel import check_ip_reputation, classify_ip_scope, enrich_suspicious_ips

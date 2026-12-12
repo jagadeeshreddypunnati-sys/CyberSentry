@@ -50,6 +50,12 @@ Servers generate thousands of log lines every day across authentication services
 | `analyzer/threat_intel.py` | IP scope classification & optional AbuseIPDB lookup (`v2.0`) |
 | `analyzer/alerts_notifier.py` | SMTP email alerts with dry-run preview (`v2.0`) |
 | `analyzer/history.py` | SQLite storage for historical runs & alerts (`v2.0`) |
+| `analyzer/live_collector.py` | Real-time host & network surroundings telemetry via `psutil` (`v3.0`) |
+| `analyzer/predictor.py` | Predictive threat outcome engine & MITRE ATT&CK mapping (`v3.0`) |
+
+## Industry References & Inspiration
+- **Fail2Ban / CrowdSec** — Sliding-window retry thresholds (`maxretry` / `findtime`) and actionable firewall mitigation commands.
+- **Wazuh / Elastic SIEM** — Multi-source log normalization, MITRE ATT&CK technique tagging (`T1110`, `T1190`, `T1046`), and SOC dashboard layout.
 
 ## Installation Instructions
 ```bash

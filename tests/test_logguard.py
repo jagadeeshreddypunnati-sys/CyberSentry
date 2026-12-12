@@ -5,10 +5,12 @@ from __future__ import annotations
 from analyzer.alerts_notifier import send_email_alert
 from analyzer.brute_force import detect_brute_force
 from analyzer.history import get_alert_history, get_analysis_history, save_analysis_history
+from analyzer.live_collector import collect_live_network_telemetry
 from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content
 from analyzer.pdf_report import generate_pdf_bytes
 from analyzer.port_scan import detect_port_scans
+from analyzer.predictor import enrich_alerts_with_mitre, predict_threat_outcomes
 from analyzer.risk_score import calculate_risk_scores
 from analyzer.threat_intel import check_ip_reputation, classify_ip_scope
 from analyzer.web_detection import detect_web_attacks
@@ -196,3 +198,50 @@ def test_email_alert_dry_run_and_sqlite_history(tmp_path):
     save_analysis_history(report_data, db_path=db_file)
     assert len(get_analysis_history(db_path=db_file)) == 1
     assert len(get_alert_history(db_path=db_file)) == 1
+
+
+def test_xss_command_injection_and_scanner_ua_detection():
+    lines = [
+        '198.51.100.77 - - [12/Dec/2026:11:00:01 +0000] "GET /search?q=<script>alert(1)</script> HTTP/1.1" 200 512 "-" "Mozilla/5.0"',
+        '198.51.100.77 - - [12/Dec/2026:11:00:05 +0000] "GET /ping?host=127.0.0.1;whoami HTTP/1.1" 400 320 "-" "nikto/2.1.6"',
+    ]
+    parsed = parse_log_content("\n".join(lines), log_type="access")
+    web = detect_web_attacks(parsed["records"])
+    assert len(web["alerts"]) == 1
+    reason = web["alerts"][0]["reason"]
+    assert "XSS" in reason
+    assert "command injection" in reason
+    assert "scanner user-agent" in reason
+
+
+def test_live_network_telemetry_collector():
+    telemetry = collect_live_network_telemetry(max_connections=25)
+    assert "hostname" in telemetry
+    assert "cpu_percent" in telemetry
+    assert isinstance(telemetry["connections"], list)
+    assert isinstance(telemetry["firewall_records"], list)
+
+
+def test_mitre_enrichment_and_threat_prediction():
+    sample_alerts = [
+        {"ip": "192.168.1.30", "detection": "Brute Force", "severity": "HIGH", "reason": "10 failed logins"}
+    ]
+    enriched = enrich_alerts_with_mitre(sample_alerts)
+    assert enriched[0]["mitre_id"] == "T1110"
+    assert enriched[0]["mitre_tactic"] == "Credential Access"
+
+    report_data = {
+        "ip_risks": [
+            {
+                "ip": "192.168.1.30",
+                "risk_score": 80,
+                "failed_attempts": 10,
+                "suspicious_requests": 0,
+                "unique_ports": 24,
+            }
+        ],
+        "ml_anomalies": [{"ip": "192.168.1.30", "anomaly_score": 0.25}],
+    }
+    pred = predict_threat_outcomes(report_data)
+    assert pred["max_escalation_probability"] >= 75
+    assert pred["ip_predictions"][0]["attack_stage"] == "Multi-Vector Escalation"

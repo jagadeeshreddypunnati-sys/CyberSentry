@@ -20,6 +20,16 @@ TRAVERSAL_PATTERNS = [
     re.compile(r"/etc/passwd|/etc/shadow|boot\.ini|win\.ini", re.IGNORECASE),
 ]
 
+XSS_PATTERNS = [
+    re.compile(r"<script\b|javascript:|onerror\s*=|onload\s*=", re.IGNORECASE),
+]
+
+CMD_INJECTION_PATTERNS = [
+    re.compile(r"(?:;|\||&&|\$\()\s*(?:cat|ls|whoami|id|uname|curl|wget|bash|sh)\b", re.IGNORECASE),
+]
+
+SCANNER_USER_AGENTS = ("sqlmap", "nikto", "nmap", "gobuster", "dirbuster", "hydra", "masscan", "zgrab")
+
 SENSITIVE_PATHS = (
     "/admin",
     "/admin.php",
@@ -37,10 +47,11 @@ SENSITIVE_PATHS = (
 LOGIN_PATHS = ("/login", "/login.php", "/wp-login.php", "/signin", "/admin/login")
 
 
-def _classify_request(path: str, status: int) -> List[str]:
+def _classify_request(path: str, status: int, user_agent: str = "") -> List[str]:
     """Return suspicious pattern labels for a single HTTP request, if any."""
     decoded_path = unquote(path or "")
     lower_path = decoded_path.lower()
+    lower_ua = (user_agent or "").lower()
     findings: List[str] = []
 
     if any(p.search(decoded_path) for p in SQLI_PATTERNS):
@@ -49,8 +60,17 @@ def _classify_request(path: str, status: int) -> List[str]:
     if any(p.search(decoded_path) for p in TRAVERSAL_PATTERNS):
         findings.append("Possible directory traversal pattern")
 
+    if any(p.search(decoded_path) for p in XSS_PATTERNS):
+        findings.append("Possible XSS payload pattern")
+
+    if any(p.search(decoded_path) for p in CMD_INJECTION_PATTERNS):
+        findings.append("Possible command injection pattern")
+
     if any(lower_path.startswith(s) or s in lower_path for s in SENSITIVE_PATHS):
         findings.append("Sensitive path probing")
+
+    if any(ua in lower_ua for ua in SCANNER_USER_AGENTS):
+        findings.append("Automated vulnerability scanner user-agent")
 
     return findings
 
@@ -82,7 +102,8 @@ def detect_web_attacks(
         for _, row in group.iterrows():
             path = str(row.get("path", ""))
             status = int(row.get("status", 0))
-            row_findings = _classify_request(path, status)
+            ua = str(row.get("user_agent", ""))
+            row_findings = _classify_request(path, status, ua)
             if row_findings:
                 ip_suspicious_count += 1
                 pattern_hits.extend(row_findings)
@@ -112,7 +133,11 @@ def detect_web_attacks(
         if pattern_hits:
             unique_reasons = sorted(set(pattern_hits))
             has_injection_or_traversal = any(
-                "SQL injection" in r or "directory traversal" in r for r in unique_reasons
+                "SQL injection" in r
+                or "directory traversal" in r
+                or "XSS" in r
+                or "command injection" in r
+                for r in unique_reasons
             )
             severity = (
                 "HIGH"
