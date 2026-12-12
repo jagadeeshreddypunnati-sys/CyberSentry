@@ -23,20 +23,23 @@ def calculate_risk_scores(
     web_result: Dict[str, Any],
     port_scan_result: Dict[str, Any],
     all_ips: List[str],
+    live_result: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """Calculate per-IP and overall risk scores without double-counting related events."""
     bf_alerts = {a["ip"]: a for a in brute_force_result.get("alerts", [])}
     web_alerts = {a["ip"]: a for a in web_result.get("alerts", [])}
     ps_alerts = {a["ip"]: a for a in port_scan_result.get("alerts", [])}
+    live_alerts_by_ip = {a["ip"]: a for a in (live_result or {}).get("alerts", [])}
 
     failed_by_ip = brute_force_result.get("failed_by_ip", {})
     suspicious_web_by_ip = web_result.get("suspicious_by_ip", {})
     ports_by_ip = port_scan_result.get("ports_by_ip", {})
 
+    merged_ips = sorted(set(all_ips) | set(live_alerts_by_ip.keys()))
     ip_risks: List[Dict[str, Any]] = []
     highest_score = 0
 
-    for ip in sorted(set(all_ips)):
+    for ip in merged_ips:
         score = 0
         factors: List[str] = []
 
@@ -64,6 +67,13 @@ def calculate_risk_scores(
         elif ip in web_alerts:
             score += 20
             factors.append(f"Suspicious web pattern ({suspicious_requests} hits: +20)")
+
+        # Live host & network telemetry scoring
+        if ip in live_alerts_by_ip:
+            sev = live_alerts_by_ip[ip].get("severity", "LOW")
+            pts = 40 if sev == "HIGH" else (30 if sev == "MEDIUM" else 15)
+            score += pts
+            factors.append(f"{live_alerts_by_ip[ip].get('detection', 'Live telemetry')}: +{pts}")
 
         level = classify_score(score)
         highest_score = max(highest_score, score)
@@ -98,12 +108,14 @@ def generate_report_data(
     port_scan_result: Dict[str, Any],
     risk_result: Dict[str, Any],
     malformed_count: int = 0,
+    extra_alerts: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """Build consolidated report dictionary for TXT, CSV, and dashboard rendering."""
     all_alerts = (
         brute_force_result.get("alerts", [])
         + web_result.get("alerts", [])
         + port_scan_result.get("alerts", [])
+        + (extra_alerts or [])
     )
     severity_order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
     all_alerts.sort(key=lambda a: severity_order.get(a.get("severity", "LOW"), 3))

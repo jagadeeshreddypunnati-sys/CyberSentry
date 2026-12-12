@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from analyzer.brute_force import detect_brute_force
 from analyzer.custom_rules import evaluate_custom_rules
 from analyzer.history import save_analysis_history
+from analyzer.live_collector import analyze_live_surroundings
 from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import parse_log_content, validate_log_file
 from analyzer.pdf_report import save_pdf_report
@@ -29,6 +30,7 @@ def run_analysis_from_contents(
     access_content: Optional[str] = None,
     firewall_content: Optional[str] = None,
     extra_firewall_records: Optional[List[Dict[str, Any]]] = None,
+    live_telemetry: Optional[Dict[str, Any]] = None,
     brute_force_threshold: int = 5,
     brute_force_window_minutes: int = 5,
     port_scan_threshold: int = 20,
@@ -82,8 +84,11 @@ def run_analysis_from_contents(
         window_minutes=port_scan_window_minutes,
     )
 
+    live_result = analyze_live_surroundings(live_telemetry) if live_telemetry else None
     suspicious_ips = identify_suspicious_ips(bf_result, web_result, ps_result, all_ips)
-    risk_result = calculate_risk_scores(bf_result, web_result, ps_result, all_ips)
+    risk_result = calculate_risk_scores(
+        bf_result, web_result, ps_result, all_ips, live_result=live_result
+    )
     report_data = generate_report_data(
         total_entries=total_entries,
         unique_ips=unique_ips,
@@ -92,6 +97,7 @@ def run_analysis_from_contents(
         port_scan_result=ps_result,
         risk_result=risk_result,
         malformed_count=malformed_count,
+        extra_alerts=(live_result or {}).get("alerts", []),
     )
     report_data["alerts"] = enrich_alerts_with_mitre(report_data.get("alerts", []))
     report_data["suspicious_ips"] = suspicious_ips

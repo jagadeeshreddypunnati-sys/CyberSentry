@@ -290,3 +290,30 @@ def test_sigma_custom_rules_and_security_posture():
     )
     assert 0 <= posture["posture_score"] <= 100
     assert posture["posture_grade"] in {"A+", "A", "B", "C", "D", "F"}
+
+
+def test_analyze_live_surroundings_accuracy():
+    from analyzer.live_collector import analyze_live_surroundings
+
+    mock_telemetry = {
+        "captured_at": "2026-12-12 15:30:00",
+        "hostname": "test-host",
+        "exposed_listening_ports": [135, 445],
+        "connections": [
+            {
+                "process": "chrome.exe",
+                "remote_ip": "18.164.212.175",
+                "remote_port": 443,
+            },
+            {
+                "process": "suspicious.exe",
+                "remote_ip": "203.0.113.88",
+                "remote_port": 4444,
+            },
+        ],
+    }
+    res = analyze_live_surroundings(mock_telemetry)
+    detections = {a["detection"] for a in res["alerts"]}
+    assert "Exposed Listening Service" in detections
+    assert "Non-Standard Remote Port" in detections
+    assert res["unique_remote_ips"] == 2

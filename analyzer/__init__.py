@@ -10,7 +10,11 @@ from analyzer.history import (
     save_analysis_history,
     set_ip_policy,
 )
-from analyzer.live_collector import collect_live_network_telemetry, tail_log_file
+from analyzer.live_collector import (
+    analyze_live_surroundings,
+    collect_live_network_telemetry,
+    tail_log_file,
+)
 from analyzer.ml_anomaly import detect_ml_anomalies
 from analyzer.parser import (
     detect_log_type,

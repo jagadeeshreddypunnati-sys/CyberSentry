@@ -93,10 +93,16 @@ def predict_threat_outcomes(
                 "Automated vulnerability scanning or payload probing; risk of data exposure if unpatched."
             )
             action = f"Enable WAF rules, sanitize query inputs, and rate-limit {ip}."
+        elif ip.startswith("0.0.0.0:"):
+            stage = "Exposed Attack Surface"
+            predicted_outcome = (
+                "Service is bound to all network interfaces and discoverable by local/external scanners."
+            )
+            action = f"Restrict port {ip.split(':')[-1]} to localhost or trusted IPs via firewall."
         else:
-            stage = "Behavioral Anomaly"
-            predicted_outcome = "Unusual traffic pattern flagged by ML IsolationForest."
-            action = f"Monitor {ip} closely for additional suspicious indicators."
+            stage = "Network / Behavioral Anomaly"
+            predicted_outcome = "Unusual network connection or traffic pattern flagged by live telemetry / ML."
+            action = f"Inspect process and remote endpoint activity for {ip}."
 
         ip_predictions.append(
             {

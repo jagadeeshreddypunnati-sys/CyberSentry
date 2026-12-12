@@ -331,6 +331,7 @@ def main() -> None:
         access_content=access_text,
         firewall_content=firewall_text,
         extra_firewall_records=extra_fw_records,
+        live_telemetry=live_telemetry if source_mode == "Live Host & Network Surroundings" else None,
         brute_force_threshold=bf_threshold,
         brute_force_window_minutes=bf_window,
         port_scan_threshold=ps_threshold,
