@@ -1,0 +1,8 @@
+ip,risk_score,risk_level,failed_attempts,suspicious_requests,unique_ports,factors
+192.168.1.30,80,HIGH,10,0,24,Brute-force threshold exceeded (10 failed logins: +40); Port scan activity (24 unique ports: +40)
+192.168.1.10,70,HIGH,15,5,0,Brute-force threshold exceeded (15 failed logins: +40); Repeated suspicious web requests (5: +30)
+192.168.1.50,30,MEDIUM,0,5,0,Repeated suspicious web requests (5: +30)
+10.0.0.15,0,LOW,0,0,0,Normal activity
+192.168.1.20,0,LOW,1,0,2,Normal activity
+192.168.1.40,0,LOW,1,0,2,Normal activity
+203.0.113.45,0,LOW,2,0,0,Normal activity
